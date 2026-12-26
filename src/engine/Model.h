@@ -100,6 +100,10 @@ namespace engine::Model
     void Save(SKSE::SerializationInterface* a_intfc, std::uint32_t a_type);
     void Load(SKSE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
     void Revert();
+    // a book's drawing as bytes, to put on another book ("": none). Import: in place of the book's own ("": taken
+    // away), its undo steps forgotten; false: not a drawing, nothing changed
+    [[nodiscard]] std::string Export(RE::FormID a_book);
+    bool                      Import(RE::FormID a_book, std::string_view a_data);
     // for the API: every book with drawings
     [[nodiscard]] std::vector<RE::FormID> Books();
 }

@@ -1,6 +1,7 @@
 #include "engine/Page.h"
 
 #include "engine/Brushes.h"
+#include "engine/References.h"
 
 namespace engine::Page
 {
@@ -213,7 +214,18 @@ namespace engine::Page
             args[2].PushBack(o);
         }
         movie->CreateString(&args[3], a_token.c_str());
-        Call("Render", args, 4);
+        // a reference picture on this page: under the drawing
+        RE::GFxValue ref;
+        if (const auto shown = References::For(a_book); shown && shown->page == a_page) {
+            Preload(shown->src);
+            movie->CreateObject(&ref);
+            RE::GFxValue src;
+            movie->CreateString(&src, shown->src.c_str());
+            ref.SetMember("src", src);
+            ref.SetMember("o", RE::GFxValue(static_cast<double>(shown->opacity)));
+        }
+        RE::GFxValue all[5] = { args[0], args[1], args[2], args[3], ref };
+        Call("Render", all, 5);
     }
 
     void Append(int a_slot, const Model::Stroke& a_stroke, const std::string& a_token)
@@ -289,6 +301,50 @@ namespace engine::Page
         args[3].SetNumber(a_radius);
         args[4].SetNumber(a_style);
         Call("Hover", args, 5);
+    }
+
+    bool ToPage(int a_slot, float a_fx, float a_fy, float& a_x, float& a_y)
+    {
+        auto* movie = Movie();
+        if (!g_ready || !movie) {
+            return false;
+        }
+        // the stage's visible rectangle: what the game shows on the page image
+        auto       vr = movie->GetVisibleFrameRect();
+        const auto* def = movie->GetMovieDef();
+        const float stageW = def ? def->GetWidth() : 0.0f;
+        if (stageW > 0.0f && vr.right - vr.left > stageW * 8.0f) {
+            vr.left /= 20.0f;  // in twips
+            vr.top /= 20.0f;
+            vr.right /= 20.0f;
+            vr.bottom /= 20.0f;
+        }
+        RE::GFxValue args[7];
+        args[0].SetNumber(a_slot);
+        args[1].SetNumber(a_fx);
+        args[2].SetNumber(a_fy);
+        args[3].SetNumber(vr.left);
+        args[4].SetNumber(vr.top);
+        args[5].SetNumber(vr.right - vr.left);
+        args[6].SetNumber(vr.bottom - vr.top);
+        RE::GFxValue result;
+        const bool   called = Call("ToPage", args, 7, &result);
+        static bool  logged = false;
+        if (!logged) {
+            logged = true;
+            logger::info("Page: visible stage {:.1f},{:.1f} {:.1f}x{:.1f} (movie {:.0f} wide); point mapping {}", vr.left, vr.top, vr.right - vr.left, vr.bottom - vr.top, stageW,
+                called && result.IsArray() ? "from the page movie" : "NOT AVAILABLE (old swf?): text-area fractions used");
+        }
+        if (!called || !result.IsArray() || result.GetArraySize() < 2) {
+            return false;
+        }
+        RE::GFxValue x, y;
+        if (!result.GetElement(0, &x) || !result.GetElement(1, &y) || !x.IsNumber() || !y.IsNumber()) {
+            return false;
+        }
+        a_x = static_cast<float>(x.GetNumber());
+        a_y = static_cast<float>(y.GetNumber());
+        return std::isfinite(a_x) && std::isfinite(a_y);
     }
 
     void Guides(bool a_on, bool a_grid, bool a_mirror)

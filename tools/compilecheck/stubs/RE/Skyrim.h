@@ -130,9 +130,16 @@ namespace RE
         bool                        Invoke(const char* a_name, GFxValue* a_result, const GFxValue* a_args, std::uint32_t a_count);
     };
 
+    class GFxMovieDef
+    {
+    public:
+        float GetWidth() const;
+        float GetHeight() const;
+    };
     class GFxMovie
     {
     public:
+        GFxMovieDef* GetMovieDef() const;
         bool Invoke(const char* a_methodName, GFxValue* a_result, const GFxValue* a_args, std::uint32_t a_numArgs);
         void CreateString(GFxValue* a_value, const char* a_string);
         void CreateArray(GFxValue* a_value);

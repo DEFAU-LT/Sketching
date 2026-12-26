@@ -1,5 +1,8 @@
 #include "engine/Model.h"
 
+#include <cmath>
+#include <cstring>
+
 #include "Settings.h"
 
 namespace engine::Model
@@ -7,6 +10,7 @@ namespace engine::Model
     namespace
     {
         constexpr std::size_t kMaxLayers = 8;
+        constexpr std::string_view kDrawingMark = "SKD1";  // Export / Import
         constexpr std::uint32_t kMaxPoints = 4000;  // per stroke (a stroke this long is ended and a new one begun)
 
         struct Book
@@ -741,6 +745,150 @@ namespace engine::Model
     {
         std::scoped_lock lock(g_lock);
         g_books.clear();
+    }
+
+    // --- a drawing as bytes ---------------------------------------------------------------------------
+    // "SKD1", then as a book in the save (version 1), without its formID
+    std::string Export(RE::FormID a_book)
+    {
+        std::scoped_lock lock(g_lock);
+        const auto* book = Find(a_book);
+        if (!book || !std::ranges::any_of(book->pages, [](const auto& p) { return !p.second.empty(); })) {
+            return {};
+        }
+        std::string out(kDrawingMark);
+        const auto  put = [&out](const auto& a_value) { out.append(reinterpret_cast<const char*>(&a_value), sizeof(a_value)); };
+        const auto  putString = [&](const std::string& a_s) {
+            put(static_cast<std::uint32_t>(a_s.size()));
+            out += a_s;
+        };
+        put(book->active);
+        put(book->nextId);
+        put(book->nextOrder);
+        put(static_cast<std::uint32_t>(book->layers.size()));
+        for (const auto& l : book->layers) {
+            put(l.id);
+            putString(l.name);
+            put(static_cast<std::uint8_t>(l.visible));
+            put(l.opacity);
+            put(static_cast<std::uint8_t>(l.locked));
+        }
+        put(static_cast<std::uint32_t>(std::ranges::count_if(book->pages, [](const auto& p) { return !p.second.empty(); })));
+        for (const auto& [index, strokes] : book->pages) {
+            if (strokes.empty()) {
+                continue;
+            }
+            put(static_cast<std::int32_t>(index));
+            put(static_cast<std::uint32_t>(strokes.size()));
+            for (const auto& s : strokes) {
+                put(s.id);
+                put(s.order);
+                put(s.layer);
+                putString(s.brush);
+                put(s.color);
+                put(s.size);
+                put(s.opacity);
+                put(static_cast<std::uint8_t>(s.kind));
+                put(static_cast<std::uint8_t>(s.fill));
+                put(s.seed);
+                put(static_cast<std::uint32_t>(s.points.size()));
+                out.append(reinterpret_cast<const char*>(s.points.data()), s.points.size() * sizeof(Point));
+            }
+        }
+        return out;
+    }
+
+    bool Import(RE::FormID a_book, std::string_view a_data)
+    {
+        Book fresh;
+        if (!a_data.empty()) {
+            if (!a_data.starts_with(kDrawingMark)) {
+                return false;
+            }
+            a_data.remove_prefix(kDrawingMark.size());
+            const auto get = [&a_data](auto& a_value) {
+                if (a_data.size() < sizeof(a_value)) {
+                    return false;
+                }
+                std::memcpy(&a_value, a_data.data(), sizeof(a_value));
+                a_data.remove_prefix(sizeof(a_value));
+                return true;
+            };
+            const auto getString = [&](std::string& a_s) {
+                std::uint32_t n = 0;
+                if (!get(n) || n > 4096 || n > a_data.size()) {
+                    return false;
+                }
+                a_s.assign(a_data.substr(0, n));
+                a_data.remove_prefix(n);
+                return true;
+            };
+            std::uint32_t layers = 0, pages = 0, last = 0;
+            if (!get(fresh.active) || !get(fresh.nextId) || !get(fresh.nextOrder) || !get(layers) || layers == 0 || layers > 64) {
+                return false;
+            }
+            for (std::uint32_t i = 0; i < layers; ++i) {
+                Layer        l;
+                std::uint8_t visible = 1, locked = 0;
+                if (!get(l.id) || !getString(l.name) || !get(visible) || !get(l.opacity) || !get(locked)) {
+                    return false;
+                }
+                l.visible = visible != 0;
+                l.locked = locked != 0;
+                last = std::max(last, l.id);
+                fresh.layers.push_back(std::move(l));
+            }
+            if (!get(pages)) {
+                return false;
+            }
+            for (std::uint32_t p = 0; p < pages; ++p) {
+                std::int32_t  index = 0;
+                std::uint32_t count = 0;
+                if (!get(index) || index < 0 || !get(count)) {
+                    return false;
+                }
+                auto& strokes = fresh.pages[index];
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    Stroke        s;
+                    std::uint8_t  kind = 0, fill = 0;
+                    std::uint32_t n = 0;
+                    if (!get(s.id) || !get(s.order) || !get(s.layer) || !getString(s.brush) || !get(s.color) || !get(s.size) || !get(s.opacity) || !get(kind) ||
+                        kind > 3 || !get(fill) || !get(s.seed) || !get(n) || n > kMaxPoints || n * sizeof(Point) > a_data.size()) {
+                        return false;
+                    }
+                    s.kind = static_cast<Kind>(kind);
+                    s.fill = fill != 0;
+                    s.points.resize(n);
+                    if (n > 0) {
+                        std::memcpy(s.points.data(), a_data.data(), n * sizeof(Point));
+                        a_data.remove_prefix(n * sizeof(Point));
+                    }
+                    if (!std::isfinite(s.size) || !std::isfinite(s.opacity) || !std::isfinite(s.order) ||
+                        std::ranges::any_of(s.points, [](const Point& a) { return !std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.w); })) {
+                        return false;
+                    }
+                    last = std::max(last, s.id);
+                    fresh.nextOrder = std::max(fresh.nextOrder, s.order);
+                    strokes.push_back(std::move(s));
+                }
+                std::ranges::sort(strokes, {}, &Stroke::order);
+            }
+            fresh.nextId = std::max(fresh.nextId, last + 1);
+            if (std::ranges::find(fresh.layers, fresh.active, &Layer::id) == fresh.layers.end()) {
+                fresh.active = fresh.layers.back().id;
+            }
+        }
+        std::scoped_lock lock(g_lock);
+        if (const auto* old = Find(a_book)) {
+            fresh.revision = old->revision;  // the open book sees every page changed
+            fresh.layerRevision = old->layerRevision + 1;
+        } else if (a_data.empty() && fresh.layers.empty()) {
+            return true;  // no drawing, and none to put
+        } else {
+            fresh.layerRevision = 1;
+        }
+        g_books[a_book] = std::move(fresh);
+        return true;
     }
 
     std::vector<RE::FormID> Books()

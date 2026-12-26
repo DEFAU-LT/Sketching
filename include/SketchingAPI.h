@@ -26,7 +26,7 @@
 
 namespace SKETCH_API
 {
-    inline constexpr std::uint32_t kVersion = 1;
+    inline constexpr std::uint32_t kVersion = 2;  // 2: a book's whole drawing (GetDrawingData), kLayersChanged
     inline constexpr const char*   kPluginName = "Sketching";
     inline constexpr std::uint32_t kRequestMessage = 0x534B4231;  // 'SKB1'
 
@@ -76,6 +76,7 @@ namespace SKETCH_API
         kStrokeAdded = 2,     // a_book, a_page
         kStrokesErased = 3,   // a_book, a_page
         kUndoRedo = 4,        // a_book, a_page (-1: several)
+        kLayersChanged = 5,   // v2: a_book: a layer made, deleted, moved, hidden, its opacity, locked
     };
     using Listener = void (*)(Event a_event, std::uint32_t a_book, std::int32_t a_page, void* a_user);
 
@@ -111,6 +112,15 @@ namespace SKETCH_API
 
         virtual void AddListener(Listener a_listener, void* a_user) = 0;
         virtual void RemoveListener(Listener a_listener, void* a_user) = 0;
+
+        // --- version 2 ----------------------------------------------------------------------------------
+        // a book's whole drawing (its layers and every page's strokes) as bytes, to keep and to put on
+        // another book. Copies up to a_size bytes and returns the full size: call with nullptr, 0 first.
+        // 0: the book has no drawing.
+        virtual std::size_t GetDrawingData(std::uint32_t a_book, void* a_out, std::size_t a_size) const = 0;
+        // puts such a drawing on a book in place of its own (nullptr, 0: takes the book's drawing away);
+        // not undoable, no event. false: not a drawing (nothing is changed).
+        virtual bool SetDrawingData(std::uint32_t a_book, const void* a_data, std::size_t a_size) = 0;
 
     protected:
         ~ISketching1() = default;

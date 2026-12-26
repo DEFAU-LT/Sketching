@@ -34,6 +34,18 @@ Every key can be changed in game (SKSE Menu Framework > Sketching > Keys: click 
 or in `Data/SKSE/Plugins/Sketching.ini` (DirectX scan codes). The Settings page there has the stabilizer, the eraser
 size and the undo steps.
 
+- A click on the colour in hand opens the colour picker (any colour); the second colour behind it swaps them.
+
+## Reference pictures
+
+Put PNG pictures in `Documents\My Games\Skyrim Special Edition\Sketching\References\` (the folder is made
+on the first start). The **Reference picture** row of the panel shows them one by one on the page last under the
+cursor, faintly, under the drawing: a guide to draw over, not part of the drawing (not saved; one per book, for as
+long as the game runs). **L / R** moves it to the other page, the % button sets how strong it is, **x** removes it.
+The pictures are copied to `Data/Textures/Sketching/References/` (the game loads pictures from Data only).
+
+With Extended Book Menu, **T** makes the book see-through, to draw what is behind it.
+
 ## Layers
 
 Layers belong to the book (all its pages share them), up to 8: shown / hidden, locked, opacity, moved up

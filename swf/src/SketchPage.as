@@ -46,7 +46,7 @@ class SketchPage
 		var self: SketchPage = this;
 		mc.SetBrushes = function(list: Array): Void { self.draw.SetBrushes(list); self.Log("brushes: " + list.length); };
 		mc.Tokens = function(): Array { return self.Tokens(); };
-		mc.Render = function(slot: Number, layers: Array, strokes: Array, token: String): Void { self.Render(slot, layers, strokes, token); };
+		mc.Render = function(slot: Number, layers: Array, strokes: Array, token: String, ref: Object): Void { self.Render(slot, layers, strokes, token, ref); };
 		mc.Append = function(slot: Number, stroke: Object, token: String): Void { self.Append(slot, stroke, token); };
 		mc.ClearSlot = function(slot: Number): Void { self.ClearSlot(slot); };
 		mc.LiveBegin = function(slot: Number, stroke: Object, mirror: Boolean): Void { self.LiveBegin(slot, stroke, mirror); };
@@ -54,6 +54,7 @@ class SketchPage
 		mc.LiveShape = function(slot: Number, stroke: Object, mirror: Boolean): Void { self.LiveShape(slot, stroke, mirror); };
 		mc.LiveEnd = function(): Void { self.LiveEnd(); };
 		mc.Hover = function(slot: Number, x: Number, y: Number, r: Number, style: Number): Void { self.Hover(slot, x, y, r, style); };
+		mc.ToPage = function(slot: Number, fx: Number, fy: Number, vx: Number, vy: Number, vw: Number, vh: Number): Array { return self.ToPage(slot, fx, fy, vx, vy, vw, vh); };
 		mc.Guides = function(bOn: Boolean, bGrid: Boolean, bMirror: Boolean): Void { self.Guides(bOn, bGrid, bMirror); };
 		mc.ready = true;
 		Log("SketchPage ready (" + (Book() != undefined ? "pages found" : "PAGES NOT FOUND: is Dynamic Book Framework's book.swf installed?") + ")");
@@ -122,13 +123,15 @@ class SketchPage
 			r.removeMovieClip();
 	}
 
-	function Render(slot: Number, layers: Array, strokes: Array, token: String): Void
+	function Render(slot: Number, layers: Array, strokes: Array, token: String, ref: Object): Void
 	{
 		ClearSlot(slot);
 		var r: MovieClip = Root(slot, true);
 		if (r == undefined)
 			return;
 		var w: Number = PageW(), h: Number = PageH();
+		if (ref != undefined && ref.src != undefined)
+			Reference(r, String(ref.src), Number(ref.o), w, h);
 		var byId: Object = {};
 		var top: MovieClip;
 		for (var i: Number = 0; i < layers.length; i++) {
@@ -153,6 +156,31 @@ class SketchPage
 		DrawGuides(slot);
 		if (liveSlot == slot)
 			RedrawLive();
+	}
+
+	// a reference picture, under the layers (depth 0; they start at 1): fitted into the page, centred
+	function Reference(r: MovieClip, src: String, o: Number, w: Number, h: Number): Void
+	{
+		var outer: MovieClip = r.createEmptyMovieClip("ref", 0);
+		outer._alpha = o * 100;
+		var inner: MovieClip = outer.createEmptyMovieClip("pic", 1);
+		var loader: MovieClipLoader = new MovieClipLoader();
+		var listener: Object = {};
+		var self: SketchPage = this;
+		listener.onLoadInit = function(target: MovieClip): Void {
+			var pw: Number = target._width, ph: Number = target._height;
+			if (!(pw > 0) || !(ph > 0))
+				return;
+			var k: Number = Math.min(w / pw, h / ph);
+			target._xscale = target._yscale = k * 100;
+			target._x = (w - pw * k) / 2;
+			target._y = (h - ph * k) / 2;
+		};
+		listener.onLoadError = function(target: MovieClip, code: String): Void {
+			self.Log("reference " + src + " not loaded (" + code + ")");
+		};
+		loader.addListener(listener);
+		loader.loadClip(src, inner);
 	}
 
 	function Append(slot: Number, stroke: Object, token: String): Void
@@ -331,6 +359,31 @@ class SketchPage
 		draw.Circle(ring, px, py, r);
 	}
 
+	// Where a point of the page image lands on a slot, in the drawing's units (0-1 of PageW, PageH from our
+	// clip's origin). fx, fy: 0-1 across the area the game draws this movie into on the page (the framework's
+	// PagePoint.fx/fy). That area shows the stage's visible rectangle (the movie is displayed into it with its
+	// own scale mode), so the point on the stage is visible rectangle + f * size; the slot's clip then says
+	// where that is for it. vx, vy, vw, vh: that rectangle as the plugin read it from GFx (vw 0: not known,
+	// Stage.visibleRect is asked instead).
+	function ToPage(slot: Number, fx: Number, fy: Number, vx: Number, vy: Number, vw: Number, vh: Number): Array
+	{
+		var r: MovieClip = Root(slot, true);
+		if (r == undefined)
+			return undefined;
+		if (!(vw > 0) || !(vh > 0)) {
+			var vr: Object = Stage["visibleRect"];
+			if (vr == undefined || !(vr.width > 0) || !(vr.height > 0))
+				return undefined;
+			vx = vr.x;
+			vy = vr.y;
+			vw = vr.width;
+			vh = vr.height;
+		}
+		var pt: Object = { x: vx + fx * vw, y: vy + fy * vh };
+		r.globalToLocal(pt);
+		return [pt.x / PageW(), pt.y / PageH()];
+	}
+
 	function Guides(bOn: Boolean, bGrid: Boolean, bMirror: Boolean): Void
 	{
 		guidesOn = bOn;
@@ -355,14 +408,20 @@ class SketchPage
 			return;
 		var w: Number = PageW(), h: Number = PageH();
 		if (gridOn) {
-			g.lineStyle(0.6, SketchPage.GUIDE, 22);
+			// every line plain enough to follow, every fourth (100 px) stronger, as on squared paper
+			var n: Number = 0;
 			for (var x: Number = 0; x <= w + 0.1; x += SketchPage.GRID) {
+				g.lineStyle(n % 4 == 0 ? 1.2 : 0.9, SketchPage.GUIDE, n % 4 == 0 ? 65 : 42);
 				g.moveTo(x, 0);
 				g.lineTo(x, h);
+				n++;
 			}
+			n = 0;
 			for (var y: Number = 0; y <= h + 0.1; y += SketchPage.GRID) {
+				g.lineStyle(n % 4 == 0 ? 1.2 : 0.9, SketchPage.GUIDE, n % 4 == 0 ? 65 : 42);
 				g.moveTo(0, y);
 				g.lineTo(w, y);
+				n++;
 			}
 		}
 		if (mirrorOn) {

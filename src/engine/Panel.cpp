@@ -7,6 +7,7 @@
 #include "engine/Brushes.h"
 #include "engine/Input.h"
 #include "engine/Model.h"
+#include "engine/References.h"
 #include "engine/Session.h"
 
 namespace engine::Panel
@@ -130,6 +131,11 @@ namespace engine::Panel
                     layers.PushBack(o);
                 }
                 Set(a_state, "active", Model::ActiveLayer(book));
+                // the reference picture: its name ("" none), opacity, which page of the spread (0 left, 1 right)
+                const auto ref = References::For(book);
+                Set(a_movie, a_state, "refName", ref ? ref->name : std::string());
+                Set(a_state, "refOpacity", ref ? ref->opacity : 0.35);
+                Set(a_state, "refSide", ref ? static_cast<double>(ref->page - Session::ShownPage()) : 0.0);
             }
             a_state.SetMember("layers", layers);
             RE::GFxValue keys;
@@ -202,6 +208,16 @@ namespace engine::Panel
                 Session::SetLayerOpacity(static_cast<std::uint32_t>(Num(a_params, 1)), static_cast<float>(Num(a_params, 2, 1)));
             } else if (cmd == "layerLock") {
                 Session::SetLayerLocked(static_cast<std::uint32_t>(Num(a_params, 1)), Bool(a_params, 2));
+            } else if (cmd == "refNext") {
+                Session::StepReference(1);
+            } else if (cmd == "refPrev") {
+                Session::StepReference(-1);
+            } else if (cmd == "refHere") {
+                Session::ReferenceHere();
+            } else if (cmd == "refOpacity") {
+                Session::SetReferenceOpacity(static_cast<float>(Num(a_params, 1, 0.35)));
+            } else if (cmd == "refOff") {
+                Session::ReferenceOff();
             } else if (cmd == "reloadBrushes") {
                 Session::ReloadBrushes();
             } else if (cmd == "toggle") {

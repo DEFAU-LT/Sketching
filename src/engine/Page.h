@@ -27,5 +27,9 @@ namespace engine::Page
 
     // the brush's ring under the cursor (a_slot -1: hidden); a_style 0 brush, 1 eraser, 2 picker
     void Hover(int a_slot, float a_x, float a_y, float a_radius, int a_style);
+
+    // a point of the page image (the framework's PagePoint.fx/fy) in the drawing's units on that slot,
+    // as the page movie itself places it (its visible stage, the slot's clip); false: not ready
+    bool ToPage(int a_slot, float a_fx, float a_fy, float& a_x, float& a_y);
     void Guides(bool a_on, bool a_grid, bool a_mirror);  // drawing is on: the grid, the mirror line
 }

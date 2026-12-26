@@ -76,6 +76,13 @@ namespace engine::Session
     void SetLayerOpacity(std::uint32_t a_id, float a_opacity);
     void SetLayerLocked(std::uint32_t a_id, bool a_locked);
 
+    // a reference picture on the spread (References): the next / previous one (past the last: none), on
+    // the page last pointed at; Here: to the other page of the spread; its opacity; off
+    void StepReference(int a_direction);
+    void ReferenceHere();
+    void SetReferenceOpacity(float a_opacity);
+    void ReferenceOff();
+
     // the brush files read again (a brush made or changed while the game runs); the pages redrawn with them
     void ReloadBrushes();
 

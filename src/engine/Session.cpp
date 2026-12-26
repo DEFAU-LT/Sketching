@@ -5,6 +5,7 @@
 #include "engine/Dbf.h"
 #include "engine/Model.h"
 #include "engine/Page.h"
+#include "engine/References.h"
 
 namespace engine::Session
 {
@@ -29,6 +30,7 @@ namespace engine::Session
         int        g_hoverSlot{ -2 };
         float      g_hoverX{ 0 }, g_hoverY{ 0 }, g_hoverR{ 0 };
         int        g_hoverStyle{ -1 };
+        int        g_pointedPage{ -1 };  // the page last under the cursor (a reference goes there)
 
         // the stroke being drawn
         enum class Mode
@@ -73,11 +75,15 @@ namespace engine::Session
             Hit hit;
             hit.slot = point.slot;
             hit.page = api->PageForSlot(point.slot);
-            hit.x = point.fx;
-            hit.y = point.fy;
+            // where the page movie puts that point on the slot (falls back to the text area's fractions)
+            if (!Page::ToPage(point.slot, point.fx, point.fy, hit.x, hit.y)) {
+                hit.x = point.fx;
+                hit.y = point.fy;
+            }
             if (hit.page < 0) {
                 return std::nullopt;  // a slot that shows no page of the book (an add-on's note)
             }
+            g_pointedPage = hit.page;
             return hit;
         }
 
@@ -92,7 +98,11 @@ namespace engine::Session
 
         std::string Token(RE::FormID a_book, int a_page)
         {
-            return std::format("{:08X}:{}:{}", a_book, a_page, Model::PageRevision(a_book, a_page));
+            auto token = std::format("{:08X}:{}:{}", a_book, a_page, Model::PageRevision(a_book, a_page));
+            if (const auto ref = References::For(a_book); ref && ref->page == a_page) {
+                token += std::format(":r{}", References::Revision());  // drawn again when the reference changes
+            }
+            return token;
         }
 
         void Bump() { ++g_revision; }
@@ -382,7 +392,9 @@ namespace engine::Session
             case Mode::kShape:
                 {
                     auto end = raw;
-                    if (CtrlDown() || (g_drawing.shift && g_drawing.stroke.kind == Model::Kind::kLine)) {
+                    // Ctrl with the shape tools: 15-degree lines, squares, circles. A straight line drawn
+                    // with the brush (Ctrl held) follows the cursor freely, as the line tool does.
+                    if (CtrlDown() && !(g_drawing.shift && g_drawing.stroke.kind == Model::Kind::kLine && Get().tool == Tool::kBrush)) {
                         const auto tool = g_drawing.stroke.kind == Model::Kind::kRect ? Tool::kRect : g_drawing.stroke.kind == Model::Kind::kEllipse ? Tool::kEllipse : Tool::kLine;
                         end = Constrain(g_drawing.start, end, Mode::kShape, tool);
                     }
@@ -570,6 +582,8 @@ namespace engine::Session
         g_book = a_book;
         g_drawing = Drawing{};
         g_hoverSlot = -2;
+        g_pointedPage = -1;
+        References::Scan();  // pictures added while the game runs are seen
         g_guidesShown = false;
         g_wasActive = false;
         Bump();
@@ -804,6 +818,7 @@ namespace engine::Session
     {
         if (g_book && Model::AddLayer(g_book, "")) {
             RenderPage(-1);
+            Notify(SKETCH_API::Event::kLayersChanged, g_book, -1);
         }
         Bump();
     }
@@ -812,6 +827,7 @@ namespace engine::Session
     {
         if (g_book && Model::DeleteLayer(g_book, Model::ActiveLayer(g_book))) {
             RenderPage(-1);
+            Notify(SKETCH_API::Event::kLayersChanged, g_book, -1);
         }
         Bump();
     }
@@ -820,6 +836,7 @@ namespace engine::Session
     {
         if (g_book && Model::MoveLayer(g_book, Model::ActiveLayer(g_book), a_by)) {
             RenderPage(-1);
+            Notify(SKETCH_API::Event::kLayersChanged, g_book, -1);
         }
         Bump();
     }
@@ -853,6 +870,7 @@ namespace engine::Session
     {
         if (g_book && Model::SetLayer(g_book, a_id, a_visible, std::nullopt, std::nullopt, nullptr)) {
             RenderPage(-1);
+            Notify(SKETCH_API::Event::kLayersChanged, g_book, -1);
         }
         Bump();
     }
@@ -861,14 +879,15 @@ namespace engine::Session
     {
         if (g_book && Model::SetLayer(g_book, a_id, std::nullopt, a_opacity, std::nullopt, nullptr)) {
             RenderPage(-1);
+            Notify(SKETCH_API::Event::kLayersChanged, g_book, -1);
         }
         Bump();
     }
 
     void SetLayerLocked(std::uint32_t a_id, bool a_locked)
     {
-        if (g_book) {
-            Model::SetLayer(g_book, a_id, std::nullopt, std::nullopt, a_locked, nullptr);
+        if (g_book && Model::SetLayer(g_book, a_id, std::nullopt, std::nullopt, a_locked, nullptr)) {
+            Notify(SKETCH_API::Event::kLayersChanged, g_book, -1);
         }
         Bump();
     }
@@ -888,6 +907,53 @@ namespace engine::Session
         }
         logger::info("Brushes reloaded: {}", Brushes::All().size());
         Bump();
+    }
+
+    // reference pictures (the pages follow by themselves: the reference is part of the page's token)
+    int ReferencePage()
+    {
+        const int shown = ShownPage();
+        // the page last pointed at, while it is on the spread; else the left page
+        return g_pointedPage >= 0 && shown >= 0 && g_pointedPage >= shown && g_pointedPage <= shown + 1 ? g_pointedPage : shown;
+    }
+
+    void StepReference(int a_direction)
+    {
+        if (!g_book) {
+            return;
+        }
+        const auto before = References::For(g_book);
+        // a picture already shown stays on its page while it is on the spread
+        const int  shown = ShownPage();
+        const bool onSpread = before && shown >= 0 && before->page >= shown && before->page <= shown + 1;
+        References::Step(g_book, a_direction, onSpread ? before->page : ReferencePage());
+        Bump();
+    }
+
+    void ReferenceHere()
+    {
+        const auto ref = g_book ? References::For(g_book) : std::nullopt;
+        const int  shown = ShownPage();
+        if (ref && shown >= 0) {
+            References::MoveTo(g_book, ref->page == shown ? shown + 1 : shown);  // left <-> right page
+            Bump();
+        }
+    }
+
+    void SetReferenceOpacity(float a_opacity)
+    {
+        if (g_book) {
+            References::SetOpacity(g_book, a_opacity);
+            Bump();
+        }
+    }
+
+    void ReferenceOff()
+    {
+        if (g_book) {
+            References::Off(g_book);
+            Bump();
+        }
     }
 
     void Changed() { Bump(); }  // the pages follow by themselves (Sync compares their revisions)

@@ -8,7 +8,7 @@ class SketchPanel
 	static var W: Number = 360;
 	static var BRUSH_ROWS: Number = 3;  // two brushes a row
 	static var BRUSH_H: Number = 44;
-	static var LAYER_ROWS: Number = 3;
+	static var LAYER_ROWS: Number = 2;
 	static var PALETTE: Array = [0x1B1712, 0x3A2E1E, 0x6B4A2B, 0x8B5A2B, 0xA67C52, 0xC9A24A, 0xE0C27A, 0xF4EEDC, 0xFFFFFF, 0x7F7A70,
 		0x7A1F1A, 0xA33A2E, 0xD0603A, 0x4E6B2E, 0x7E9A4A, 0x2E4E6B, 0x4A7AA6, 0x5B3A6B, 0x8E6BA8, 0x2B2B2E];
 	static var TOOLS: Array = [["brush", "18,3 21,6 12,15 9,12 18,3|9,12 5,14 4,20 10,19 12,15"],
@@ -27,6 +27,11 @@ class SketchPanel
 	var dragging: Boolean = false;
 	var nameCount: Number = 0;
 	var draw: SketchBrush;  // draws the brushes' previews as the pages do
+	// the colour picker (a click on the colour in hand): hue, saturation, value 0-1 while it is open
+	var pickerOn: Boolean = false;
+	var pickH: Number = 0;
+	var pickS: Number = 0;
+	var pickV: Number = 0;
 
 	static function main(holder: MovieClip): Void
 	{
@@ -92,7 +97,10 @@ class SketchPanel
 		BuildSliders();
 		BuildColors();
 		BuildLayers();
+		BuildReference();
 		BuildActions();
+		if (pickerOn)
+			BuildPicker();
 		Hints();
 	}
 
@@ -277,8 +285,11 @@ class SketchPanel
 		// the second colour behind the first (X swaps them)
 		var back: MovieClip = kit.Button(content, 16, 416, 34, 34, "", function(): Void { self.Run("swap"); }, "field");
 		Swatch(back, 3, 3, 28, state.color2);
-		var front: MovieClip = kit.Button(content, 0, 400, 34, 34, "", function(): Void { self.Run("swap"); }, "field");
+		// the colour in hand: a click opens the colour picker (any colour)
+		var front: MovieClip = kit.Button(content, 0, 400, 34, 34, "", function(): Void { self.TogglePicker(); }, "field");
 		Swatch(front, 3, 3, 28, state.color);
+		if (pickerOn)
+			kit.SetOn(front, true);
 		for (var i: Number = 0; i < SketchPanel.PALETTE.length; i++) {
 			var c: Number = SketchPanel.PALETTE[i];
 			var x: Number = 62 + (i % 10) * 30;
@@ -302,6 +313,164 @@ class SketchPanel
 	{
 		var self: SketchPanel = this;
 		return function(): Void { self.Run("color", c); };
+	}
+
+	// --- the colour picker: a square (saturation across, brightness down) and a hue bar -----------------
+	function TogglePicker(): Void
+	{
+		pickerOn = !pickerOn;
+		if (pickerOn) {
+			var hsv: Array = ToHsv(state.color);
+			pickH = hsv[0];
+			pickS = hsv[1];
+			pickV = hsv[2];
+		}
+		Show(state);
+	}
+
+	static function ToHsv(c: Number): Array
+	{
+		var r: Number = ((c >> 16) & 0xFF) / 255, g: Number = ((c >> 8) & 0xFF) / 255, b: Number = (c & 0xFF) / 255;
+		var mx: Number = Math.max(r, Math.max(g, b)), mn: Number = Math.min(r, Math.min(g, b)), d: Number = mx - mn;
+		var h: Number = 0;
+		if (d > 0) {
+			if (mx == r)
+				h = ((g - b) / d) / 6;
+			else if (mx == g)
+				h = ((b - r) / d + 2) / 6;
+			else
+				h = ((r - g) / d + 4) / 6;
+			if (h < 0)
+				h += 1;
+		}
+		return [h, mx > 0 ? d / mx : 0, mx];
+	}
+
+	static function FromHsv(h: Number, sat: Number, v: Number): Number
+	{
+		var i: Number = Math.floor(h * 6) % 6, f: Number = h * 6 - Math.floor(h * 6);
+		var p: Number = v * (1 - sat), q: Number = v * (1 - f * sat), t: Number = v * (1 - (1 - f) * sat);
+		var r: Number = v, g: Number = t, b: Number = p;
+		if (i == 1) { r = q; g = v; b = p; }
+		else if (i == 2) { r = p; g = v; b = t; }
+		else if (i == 3) { r = p; g = q; b = v; }
+		else if (i == 4) { r = t; g = p; b = v; }
+		else if (i == 5) { r = v; g = p; b = q; }
+		return (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
+	}
+
+	static function Hex(c: Number): String
+	{
+		var t: String = c.toString(16).toUpperCase();
+		while (t.length < 6)
+			t = "0" + t;
+		return "#" + t;
+	}
+
+	// a box filled with a gradient (vertical: top to bottom)
+	static function Gradient(mc: MovieClip, x: Number, y: Number, w: Number, h: Number, colors: Array, alphas: Array, ratios: Array, vertical: Boolean): Void
+	{
+		mc.lineStyle();
+		mc.beginGradientFill("linear", colors, alphas, ratios, { matrixType: "box", x: x, y: y, w: w, h: h, r: vertical ? Math.PI / 2 : 0 });
+		mc.moveTo(x, y);
+		mc.lineTo(x + w, y);
+		mc.lineTo(x + w, y + h);
+		mc.lineTo(x, y + h);
+		mc.lineTo(x, y);
+		mc.endFill();
+	}
+
+	function BuildPicker(): Void
+	{
+		var SQ: Number = 200, SH: Number = 170, HX: Number = 222, PX: Number = 266;
+		var p: MovieClip = content.createEmptyMovieClip("picker", content.getNextHighestDepth());
+		p._y = 192;
+		kit.Rect(p, -6, -6, SketchPanel.W + 12, SH + 12 + 6, 0x0C0C0C, 97, 0xFFFFFF, 22, 4);
+		var self: SketchPanel = this;
+		// the square: the hue, white over it from the left, black over that from the bottom
+		var sq: MovieClip = p.createEmptyMovieClip("sq", 1);
+		var paint: Function = function(): Void {
+			sq.clear();
+			self.kit.Rect(sq, 0, 0, SQ, SH, SketchPanel.FromHsv(self.pickH, 1, 1), 100, undefined, 0, 0);
+			SketchPanel.Gradient(sq, 0, 0, SQ, SH, [0xFFFFFF, 0xFFFFFF], [100, 0], [0, 255], false);
+			SketchPanel.Gradient(sq, 0, 0, SQ, SH, [0x000000, 0x000000], [0, 100], [0, 255], true);
+		};
+		paint();
+		var hue: MovieClip = p.createEmptyMovieClip("hue", 2);
+		SketchPanel.Gradient(hue, 0, 0, 30, SH, [0xFF0000, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0xFF00FF, 0xFF0000], [100, 100, 100, 100, 100, 100, 100],
+			[0, 42, 85, 128, 170, 213, 255], true);
+		hue._x = HX;
+		// the marks, and what the colour is now
+		var mark: MovieClip = p.createEmptyMovieClip("mark", 3);
+		var now: MovieClip = p.createEmptyMovieClip("now", 4);
+		var hex: TextField = Label(p, "", PX, 66, 94, 13, kit.colors.text, "left");
+		var show: Function = function(): Void {
+			var c: Number = SketchPanel.FromHsv(self.pickH, self.pickS, self.pickV);
+			mark.clear();
+			var mx: Number = self.pickS * SQ, my: Number = (1 - self.pickV) * SH;
+			mark.lineStyle(2, self.pickV > 0.5 ? 0x000000 : 0xFFFFFF, 90);
+			self.draw.Circle(mark, mx, my, 6);
+			mark.lineStyle(2, 0xFFFFFF, 95);
+			mark.moveTo(HX - 3, self.pickH * SH);
+			mark.lineTo(HX + 33, self.pickH * SH);
+			now.clear();
+			self.kit.Rect(now, PX, 0, 94, 30, c, 100, 0xFFFFFF, 30, 3);
+			self.kit.Rect(now, PX, 32, 94, 24, self.state.color, 100, 0xFFFFFF, 30, 3);  // the one in hand
+			self.kit.SetLabel(hex, SketchPanel.Hex(c));
+		};
+		show();
+		var pickSq: Function = function(): Void {
+			self.pickS = Math.max(0, Math.min(1, sq._xmouse / SQ));
+			self.pickV = 1 - Math.max(0, Math.min(1, sq._ymouse / SH));
+			show();
+		};
+		var pickHue: Function = function(): Void {
+			self.pickH = Math.max(0, Math.min(0.9999, hue._ymouse / SH));
+			paint();
+			show();
+		};
+		var take: Function = function(): Void {
+			self.dragging = false;
+			self.Run("color", SketchPanel.FromHsv(self.pickH, self.pickS, self.pickV));
+		};
+		sq.onPress = function(): Void {
+			self.dragging = true;
+			pickSq();
+			this.onMouseMove = pickSq;
+		};
+		sq.onRelease = sq.onReleaseOutside = function(): Void {
+			this.onMouseMove = undefined;
+			take();
+		};
+		hue.onPress = function(): Void {
+			self.dragging = true;
+			pickHue();
+			this.onMouseMove = pickHue;
+		};
+		hue.onRelease = hue.onReleaseOutside = function(): Void {
+			this.onMouseMove = undefined;
+			take();
+		};
+		var done: MovieClip = kit.Button(p, PX, SH - 28, 94, 28, "Done", function(): Void { self.TogglePicker(); }, "field");
+	}
+
+	// --- the reference picture ----------------------------------------------------------------------------
+	function BuildReference(): Void
+	{
+		var y: Number = 556;
+		var shownRef: Boolean = state.refName != undefined && state.refName != "";
+		var o: Number = state.refOpacity != undefined ? Number(state.refOpacity) : 0.35;
+		kit.Button(content, 0, y, 30, 27, "<", MakeRun("refPrev"), "field");
+		var name: MovieClip = kit.Button(content, 34, y, 168, 27, "", MakeRun("refNext"), "field");
+		Label(name, shownRef ? "Ref: " + String(state.refName) : "Reference picture", 8, 4, 154, 13, shownRef ? kit.colors.text : kit.colors.muted, "left");
+		kit.Button(content, 206, y, 30, 27, ">", MakeRun("refNext"), "field");
+		if (!shownRef)
+			return;
+		kit.Button(content, 240, y, 36, 27, Number(state.refSide) > 0 ? "R" : "L", MakeRun("refHere"), "field");
+		// the opacity: a click goes 20 / 35 / 50 / 75 %
+		var next: Number = o < 0.3 ? 0.35 : o < 0.45 ? 0.5 : o < 0.7 ? 0.75 : 0.2;
+		kit.Button(content, 280, y, 46, 27, Math.round(o * 100) + "%", MakeRun("refOpacity", next), "field");
+		kit.Button(content, 330, y, 30, 27, "x", MakeRun("refOff"), "danger");
 	}
 
 	// --- layers -----------------------------------------------------------------------------------------

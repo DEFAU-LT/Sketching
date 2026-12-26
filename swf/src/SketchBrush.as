@@ -126,6 +126,15 @@ class SketchBrush
 				mc.lineTo(xs[j], ys[j]);
 			mc.endFill();
 		}
+		if (kind >= 2) {
+			// a closed shape: no taper (its line would thin where it starts and ends, at a corner)
+			var even: Object = {};
+			for (var key: String in b)
+				even[key] = b[key];
+			even.taperStart = 0;
+			even.taperEnd = 0;
+			b = even;
+		}
 		Seed(s.seed);
 		Paint(mc, b, xs, ys, ws, s.s, s.c, alpha, 0, true, true);
 	}
@@ -141,11 +150,20 @@ class SketchBrush
 			ws.push(1);
 			ws.push(1);
 		} else if (kind == 2) {
+			// each side in short steps: the pen bends its line through midpoints, so a side with only its
+			// corners became a curve (the corners stay sharp to a pixel or two this way)
 			var cx: Array = [ax, bx, bx, ax, ax], cy: Array = [ay, ay, by, by, ay];
-			for (var i: Number = 0; i < 5; i++) {
-				xs.push(cx[i]);
-				ys.push(cy[i]);
-				ws.push(1);
+			xs.push(ax);
+			ys.push(ay);
+			ws.push(1);
+			for (var i: Number = 0; i < 4; i++) {
+				var sx: Number = cx[i + 1] - cx[i], sy: Number = cy[i + 1] - cy[i];
+				var steps: Number = Math.max(2, Math.ceil(Math.sqrt(sx * sx + sy * sy) / 3));
+				for (var j: Number = 1; j <= steps; j++) {
+					xs.push(cx[i] + sx * j / steps);
+					ys.push(cy[i] + sy * j / steps);
+					ws.push(1);
+				}
 			}
 		} else {
 			var mx: Number = (ax + bx) / 2, my: Number = (ay + by) / 2, rx: Number = Math.abs(bx - ax) / 2, ry: Number = Math.abs(by - ay) / 2;

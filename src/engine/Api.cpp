@@ -1,5 +1,7 @@
 #include "engine/Api.h"
 
+#include <cstring>
+
 #include "SketchingAPI.h"
 #include "engine/Brushes.h"
 #include "engine/Model.h"
@@ -156,6 +158,29 @@ namespace engine::Api
 
             void AddListener(SKETCH_API::Listener a_listener, void* a_user) override { Session::AddListener(a_listener, a_user); }
             void RemoveListener(SKETCH_API::Listener a_listener, void* a_user) override { Session::RemoveListener(a_listener, a_user); }
+
+            std::size_t GetDrawingData(std::uint32_t a_book, void* a_out, std::size_t a_size) const override
+            {
+                const auto data = Model::Export(a_book);
+                if (a_out) {
+                    std::memcpy(a_out, data.data(), std::min(a_size, data.size()));
+                }
+                return data.size();
+            }
+
+            bool SetDrawingData(std::uint32_t a_book, const void* a_data, std::size_t a_size) override
+            {
+                if (!a_book || (!a_data && a_size > 0)) {
+                    return false;
+                }
+                const bool ok = Model::Import(a_book, std::string_view(static_cast<const char*>(a_data), a_size));
+                if (ok) {
+                    SKSE::GetTaskInterface()->AddUITask([] { Session::Changed(); });
+                } else {
+                    logger::warn("API: the drawing for {:08X} ({} bytes) could not be read", a_book, a_size);
+                }
+                return ok;
+            }
         };
 
         Sketching g_api;
